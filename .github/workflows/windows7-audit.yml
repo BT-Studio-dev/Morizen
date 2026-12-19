@@ -37,6 +37,7 @@ jobs:
         with:
           workspaces: launcher
           shared-key: morizen-launcher-win7-audit
+          cache-on-failure: true
       - name: Fetch launcher dependencies and patch gpui 0.2.2 u_strlen (icuuc.dll)
         shell: bash
         working-directory: launcher
@@ -78,14 +79,11 @@ jobs:
           def esc(s: str) -> str:
               return s.replace("%", "%25").replace("\r", "").replace("\n", "%0A")[:500]
 
-          # Emit error lines as annotations (capped under GitHub's 10-per-step limit).
+          # Emit error and linker diagnostic lines as annotations (capped under GitHub's 10-per-step limit).
           matches = []
           for i, ln in enumerate(lines):
-              if re.match(r"^\s*(error(\[E\d+\])?:|note:.*undefined symbol|LINK : fatal error)", ln):
-                  chunk = ln
-                  if i + 1 < len(lines) and lines[i + 1].strip():
-                      chunk += " | " + lines[i + 1].strip()
-                  matches.append(chunk)
+              if re.search(r"(^error(\[E\d+\])?:|LNK\d+|cannot open input file|unresolved external symbol|undefined symbol)", ln):
+                  matches.append(ln.strip())
           emitted = matches[:8] if matches else lines[-8:]
           for msg in emitted:
               print(f"::error::{esc(msg)}")
