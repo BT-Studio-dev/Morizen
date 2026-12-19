@@ -1,0 +1,81 @@
+name: Windows 7 import audit
+
+# Diagnostic build that targets x86_64-win7-windows-msvc with nightly Rust + -Z build-std
+# (fixes Rust std Win8+/10+ entry points such as GetSystemTimePreciseAsFileTime), adds
+# --cfg windows_slim_errors (drops RoOriginateErrorW from windows-result), and patches
+# gpui 0.2.2's single icuuc.dll import (u_strlen).
+#
+# It does NOT publish a release because gpui 0.2.2 still relies on Windows 8+/10+ APIs
+# (DirectComposition, IDXGIFactory6, IDWriteFactory5, shcore.dll, GetDpiForWindow).
+# The uploaded report lists every remaining Windows 7 SP1 load-time blocker.
+on:
+  push:
+    branches: ['arena/*']
+    paths:
+      - '.github/workflows/windows7-audit.yml'
+      - 'tools/check_win7_imports.py'
+      - 'tools/patch_gpui_win7_icu.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit-win7-x64:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static --cfg windows_slim_errors
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install nightly Rust with rust-src
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+      - name: Fetch launcher dependencies and patch gpui 0.2.2 u_strlen (icuuc.dll)
+        shell: bash
+        working-directory: launcher
+        run: |
+          set -euo pipefail
+          cargo fetch --locked
+          cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+          cargo_home="${cargo_home//\\//}"
+          gpui_file=$(find "$cargo_home/registry/src" -path "*/gpui-0.2.2/src/platform/windows/destination_list.rs" | head -n 1)
+          echo "patching: $gpui_file"
+          test -n "$gpui_file"
+          python ../tools/patch_gpui_win7_icu.py "$gpui_file"
+      - name: Build launcher for x86_64-win7-windows-msvc (-Z build-std)
+        id: win7_build
+        shell: bash
+        working-directory: launcher
+        run: |
+          cargo +nightly build --release --locked \
+            --target x86_64-win7-windows-msvc \
+            -Z build-std=std,panic_unwind
+      - name: Audit Windows 7 SP1 PE imports
+        if: steps.win7_build.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/check_win7_imports.py \
+            launcher/target/x86_64-win7-windows-msvc/release/horizon-launcher.exe \
+            --report-only \
+            --text win7-import-report.txt \
+            --json win7-import-report.json
+          {
+            echo "## Windows 7 SP1 static import audit"
+            echo
+            echo '```text'
+            cat win7-import-report.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload Windows 7 import audit report
+        if: steps.win7_build.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: win7-import-report
+          path: |
+            win7-import-report.txt
+            win7-import-report.json
+          retention-days: 14
