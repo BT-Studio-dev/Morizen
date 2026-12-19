@@ -271,11 +271,76 @@ def patch_events(src: str) -> str:
 def patch_directx_devices(src: str) -> str:
     src = replace_exact(
         src,
+        "        Direct3D::{\n"
+        "            D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL, D3D_FEATURE_LEVEL_10_1,\n"
+        "            D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,\n"
+        "        },\n",
+        "        Direct3D::{\n"
+        "            D3D_DRIVER_TYPE_UNKNOWN, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL,\n"
+        "            D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,\n"
+        "        },\n",
+        "directx_devices warp import",
+    )
+    src = replace_exact(
+        src,
         "            CreateDXGIFactory2, DXGI_CREATE_FACTORY_DEBUG, DXGI_CREATE_FACTORY_FLAGS,\n"
         "            IDXGIAdapter1, IDXGIFactory6,\n",
         "            CreateDXGIFactory1, DXGI_CREATE_FACTORY_DEBUG, DXGI_CREATE_FACTORY_FLAGS,\n"
-        "            IDXGIAdapter1, IDXGIFactory1, IDXGIFactory6,\n",
+        "            IDXGIAdapter, IDXGIAdapter1, IDXGIDevice, IDXGIFactory1, IDXGIFactory6,\n",
         "directx_devices import",
+    )
+    src = replace_exact(
+        src,
+        "        let adapter =\n"
+        '            get_adapter(&dxgi_factory, debug_layer_available).context("Getting DXGI adapter")?;\n'
+        "        let (device, device_context) = {\n"
+        "            let mut context: Option<ID3D11DeviceContext> = None;\n"
+        "            let mut feature_level = D3D_FEATURE_LEVEL::default();\n"
+        "            let device = get_device(\n"
+        "                &adapter,\n"
+        "                Some(&mut context),\n"
+        "                Some(&mut feature_level),\n"
+        "                debug_layer_available,\n"
+        "            )\n"
+        '            .context("Creating Direct3D device")?;\n',
+        "        let force_warp = std::env::var(\"GPUI_FORCE_WARP\")\n"
+        "            .is_ok_and(|v| v == \"1\" || v == \"true\");\n"
+        "        let (adapter, device, device_context, feature_level) = if force_warp {\n"
+        "            create_warp_device(debug_layer_available).context(\"Creating WARP Direct3D device\")?\n"
+        "        } else {\n"
+        "            match get_adapter(&dxgi_factory, debug_layer_available) {\n"
+        "                Ok(adapter) => {\n"
+        "                    let mut context: Option<ID3D11DeviceContext> = None;\n"
+        "                    let mut feature_level = D3D_FEATURE_LEVEL::default();\n"
+        "                    match get_device(\n"
+        "                        &adapter,\n"
+        "                        Some(&mut context),\n"
+        "                        Some(&mut feature_level),\n"
+        "                        debug_layer_available,\n"
+        "                    ) {\n"
+        "                        Ok(device) => (adapter, device, context.unwrap(), feature_level),\n"
+        "                        Err(err) => {\n"
+        "                            log::warn!(\"Hardware D3D11 device failed ({err:#}); falling back to WARP\");\n"
+        "                            create_warp_device(debug_layer_available)\n"
+        "                                .context(\"Creating WARP Direct3D device\")?\n"
+        "                        }\n"
+        "                    }\n"
+        "                }\n"
+        "                Err(err) => {\n"
+        "                    log::warn!(\"No compatible hardware DXGI adapter ({err:#}); falling back to WARP\");\n"
+        "                    create_warp_device(debug_layer_available)\n"
+        "                        .context(\"Creating WARP Direct3D device\")?\n"
+        "                }\n"
+        "            }\n"
+        "        };\n"
+        "        let (device, device_context) = {\n",
+        "directx_devices warp fallback",
+    )
+    src = replace_exact(
+        src,
+        "            (device, context.unwrap())\n        };",
+        "            (device, device_context)\n        };",
+        "directx_devices device tuple",
     )
     src = replace_exact(
         src,
@@ -303,6 +368,118 @@ def patch_directx_devices(src: str) -> str:
         "    Ok(factory.cast()?)",
         "directx_devices CreateDXGIFactory2",
     )
+    src = replace_exact(
+        src,
+        "    unsafe {\n"
+        "        D3D11CreateDevice(\n"
+        "            adapter,\n"
+        "            D3D_DRIVER_TYPE_UNKNOWN,\n"
+        "            HMODULE::default(),\n"
+        "            device_flags,\n"
+        "            // 4x MSAA is required for Direct3D Feature Level 10.1 or better\n"
+        "            Some(&[\n"
+        "                D3D_FEATURE_LEVEL_11_1,\n"
+        "                D3D_FEATURE_LEVEL_11_0,\n"
+        "                D3D_FEATURE_LEVEL_10_1,\n"
+        "            ]),\n"
+        "            D3D11_SDK_VERSION,\n"
+        "            Some(&mut device),\n"
+        "            feature_level,\n"
+        "            context,\n"
+        "        )?;\n"
+        "    }",
+        "    let levels_11_1 = [\n"
+        "        D3D_FEATURE_LEVEL_11_1,\n"
+        "        D3D_FEATURE_LEVEL_11_0,\n"
+        "        D3D_FEATURE_LEVEL_10_1,\n"
+        "    ];\n"
+        "    let levels_11_0 = [D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1];\n"
+        "    let mut last_err = None;\n"
+        "    for levels in [&levels_11_1[..], &levels_11_0[..]] {\n"
+        "        let res = unsafe {\n"
+        "            D3D11CreateDevice(\n"
+        "                adapter,\n"
+        "                D3D_DRIVER_TYPE_UNKNOWN,\n"
+        "                HMODULE::default(),\n"
+        "                device_flags,\n"
+        "                Some(levels),\n"
+        "                D3D11_SDK_VERSION,\n"
+        "                Some(&mut device),\n"
+        "                feature_level,\n"
+        "                context,\n"
+        "            )\n"
+        "        };\n"
+        "        match res {\n"
+        "            Ok(()) => {\n"
+        "                last_err = None;\n"
+        "                break;\n"
+        "            }\n"
+        "            Err(err) => {\n"
+        "                device = None;\n"
+        "                last_err = Some(err);\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "    if let Some(err) = last_err {\n"
+        "        return Err(err.into());\n"
+        "    }",
+        "directx_devices retry without 11_1",
+    )
+    src += """
+fn create_warp_device(
+    debug_layer_available: bool,
+) -> Result<(IDXGIAdapter1, ID3D11Device, ID3D11DeviceContext, D3D_FEATURE_LEVEL)> {
+    let mut device: Option<ID3D11Device> = None;
+    let mut context: Option<ID3D11DeviceContext> = None;
+    let mut feature_level = D3D_FEATURE_LEVEL::default();
+    let device_flags = if debug_layer_available {
+        D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_DEBUG
+    } else {
+        D3D11_CREATE_DEVICE_BGRA_SUPPORT
+    };
+    let levels_11_1 = [
+        D3D_FEATURE_LEVEL_11_1,
+        D3D_FEATURE_LEVEL_11_0,
+        D3D_FEATURE_LEVEL_10_1,
+    ];
+    let levels_11_0 = [D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1];
+    let mut last_err = None;
+    for levels in [&levels_11_1[..], &levels_11_0[..]] {
+        let res = unsafe {
+            D3D11CreateDevice(
+                None::<&IDXGIAdapter>,
+                D3D_DRIVER_TYPE_WARP,
+                HMODULE::default(),
+                device_flags,
+                Some(levels),
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                Some(&mut feature_level),
+                Some(&mut context),
+            )
+        };
+        match res {
+            Ok(()) => {
+                last_err = None;
+                break;
+            }
+            Err(err) => {
+                device = None;
+                context = None;
+                last_err = Some(err);
+            }
+        }
+    }
+    if let Some(err) = last_err {
+        return Err(err.into());
+    }
+    let device = device.context("WARP D3D11CreateDevice returned no device")?;
+    let context = context.context("WARP D3D11CreateDevice returned no context")?;
+    let dxgi_device: IDXGIDevice = device.cast().context("Casting WARP device to IDXGIDevice")?;
+    let adapter: IDXGIAdapter1 = unsafe { dxgi_device.GetAdapter()? }.cast()?;
+    Ok((adapter, device, context, feature_level))
+}
+"""
     return src
 
 
@@ -434,41 +611,61 @@ pub(crate) fn win7_trace(msg: &str) {
         )
         d = replace_exact(
             d,
-            "        let adapter =\n"
-            '            get_adapter(&dxgi_factory, debug_layer_available).context("Getting DXGI adapter")?;\n',
-            "        let adapter =\n"
-            '            get_adapter(&dxgi_factory, debug_layer_available).context("Getting DXGI adapter")?;\n'
-            '        super::win7_trace("dx: get_adapter ok / before final get_device");\n',
+            "        let force_warp = std::env::var(\"GPUI_FORCE_WARP\")\n",
+            '        super::win7_trace("dx: checking adapters / force_warp");\n'
+            "        let force_warp = std::env::var(\"GPUI_FORCE_WARP\")\n",
             "dx trace adapter",
         )
         d = replace_exact(
             d,
-            "    if let Ok(dxgi) = unsafe { LoadLibraryA(s!(\"dxgi.dll\")) } {\n",
-            '    super::win7_trace("dx: loading dxgi.dll");\n'
-            "    if let Ok(dxgi) = unsafe { LoadLibraryA(s!(\"dxgi.dll\")) } {\n",
-            "dx trace load dxgi",
+            "                    log::warn!(\"No compatible hardware DXGI adapter ({err:#}); falling back to WARP\");\n",
+            '                    super::win7_trace(&format!("dx: hardware adapter failed: {err:#}; trying WARP"));\n'
+            "                    log::warn!(\"No compatible hardware DXGI adapter ({err:#}); falling back to WARP\");\n",
+            "dx trace warp fallback",
         )
         d = replace_exact(
             d,
-            "    let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1()? };\n",
-            '    super::win7_trace("dx: fallback CreateDXGIFactory1");\n'
-            "    let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1()? };\n"
-            '    super::win7_trace("dx: CreateDXGIFactory1 ok / casting to IDXGIFactory6");\n',
-            "dx trace factory1",
+            "                            log::warn!(\"Hardware D3D11 device failed ({err:#}); falling back to WARP\");\n",
+            '                            super::win7_trace(&format!("dx: hardware device failed: {err:#}; trying WARP"));\n'
+            "                            log::warn!(\"Hardware D3D11 device failed ({err:#}); falling back to WARP\");\n",
+            "dx trace hw device fallback",
         )
         d = replace_exact(
             d,
-            "        let adapter: IDXGIAdapter1 = unsafe { dxgi_factory.EnumAdapters(adapter_index)?.cast()? };\n",
-            '        super::win7_trace(&format!("dx: EnumAdapters({adapter_index})"));\n'
-            "        let adapter: IDXGIAdapter1 = unsafe { dxgi_factory.EnumAdapters(adapter_index)?.cast()? };\n",
-            "dx trace enum adapters",
-        )
-        d = replace_exact(
-            d,
-            "        D3D11CreateDevice(\n",
-            '        super::win7_trace("dx: before D3D11CreateDevice");\n'
-            "        D3D11CreateDevice(\n",
+            "            D3D11CreateDevice(\n"
+            "                adapter,\n",
+            '            super::win7_trace(&format!("dx: before D3D11CreateDevice levels={}", levels.len()));\n'
+            "            D3D11CreateDevice(\n"
+            "                adapter,\n",
             "dx trace D3D11CreateDevice",
+        )
+        d = replace_exact(
+            d,
+            "            Err(err) => {\n"
+            "                device = None;\n"
+            "                last_err = Some(err);\n"
+            "            }\n",
+            "            Err(err) => {\n"
+            '                super::win7_trace(&format!("dx: D3D11CreateDevice err: {err:?}"));\n'
+            "                device = None;\n"
+            "                last_err = Some(err);\n"
+            "            }\n",
+            "dx trace D3D11CreateDevice err",
+        )
+        d = replace_exact(
+            d,
+            "            Err(err) => {\n"
+            "                device = None;\n"
+            "                context = None;\n"
+            "                last_err = Some(err);\n"
+            "            }\n",
+            "            Err(err) => {\n"
+            '                super::win7_trace(&format!("dx: WARP D3D11CreateDevice err: {err:?}"));\n'
+            "                device = None;\n"
+            "                context = None;\n"
+            "                last_err = Some(err);\n"
+            "            }\n",
+            "dx trace WARP err",
         )
         d = replace_exact(
             d,
