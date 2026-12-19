@@ -665,7 +665,7 @@ type TimerState = Arc<(Mutex<(BinaryHeap<Reverse<TimerEntry>>, u64)>, Condvar)>;
 fn worker_pool() -> &'static PoolState {
     static POOL: OnceLock<PoolState> = OnceLock::new();
     POOL.get_or_init(|| {
-        let state = Arc::new((Mutex::new(VecDeque::new()), Condvar::new()));
+        let state: PoolState = Arc::new((Mutex::new(VecDeque::<Runnable>::new()), Condvar::new()));
         let count = std::thread::available_parallelism()
             .map(|n| n.get().clamp(2, 8))
             .unwrap_or(4);
@@ -701,7 +701,10 @@ fn push_worker(runnable: Runnable) {
 fn timer_queue() -> &'static TimerState {
     static TIMERS: OnceLock<TimerState> = OnceLock::new();
     TIMERS.get_or_init(|| {
-        let state = Arc::new((Mutex::new((BinaryHeap::new(), 0u64)), Condvar::new()));
+        let state: TimerState = Arc::new((
+            Mutex::new((BinaryHeap::<Reverse<TimerEntry>>::new(), 0u64)),
+            Condvar::new(),
+        ));
         let s = state.clone();
         let _ = std::thread::Builder::new()
             .name("gpui-win7-timer".to_string())
