@@ -262,11 +262,17 @@ pub fn trust_and_capabilities(id: &str) -> Vec<String> {
             "Native code: it is compiled into the game and runs with full access to your computer. Its source was reviewed before it was listed".into(),
         );
         if let Some(v) = p.versions.first() {
-            let pin = v.api.split('/').nth(1).unwrap_or_default();
-            lines.push(format!(
-                "Built by the launcher on Morizen {}",
-                &pin[..pin.len().min(7)]
-            ));
+            if v.file.name.ends_with(".hmod") {
+                lines.push(
+                    "v2 native-mod SDK package (.hmod source): not yet buildable by this Morizen launcher (use upstream horizon-launcher 0.2.70+ on Windows 10/11, or pick a WebAssembly/content .hmod mod)".into(),
+                );
+            } else {
+                let pin = v.api.split('/').nth(1).unwrap_or_default();
+                lines.push(format!(
+                    "Built by the launcher on Morizen {}",
+                    &pin[..pin.len().min(7)]
+                ));
+            }
         }
     }
     if let Some(v) = p.versions.first().filter(|_| p.kind == index::Kind::Mod) {

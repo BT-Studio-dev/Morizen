@@ -563,7 +563,13 @@ impl Facts {
 /// this build doesn't know are refused: their checks come with their formats.
 pub fn inspect(kind: &Kind, path: &Path) -> Result<Facts, String> {
     match kind {
-        Kind::NativeMod => Ok(native::Bundle::read(path)?.manifest.facts()),
+        Kind::NativeMod => match native::Bundle::read(path) {
+            Ok(bundle) => Ok(bundle.manifest.facts()),
+            Err(err) if err == "missing horizon-native.json" => {
+                Err(v2_native_sdk_error(path).unwrap_or(err))
+            }
+            Err(err) => Err(err),
+        },
         Kind::Mod => {
             let Package { manifest: m, wasm } = Package::read(path)?;
             crate::Content::read(path, &m)?;
@@ -621,6 +627,39 @@ pub fn inspect(kind: &Kind, path: &Path) -> Result<Facts, String> {
         }
         Kind::Other(name) => Err(format!("this Horizon can't read a {name} yet")),
     }
+}
+
+/// Recognizes a v2 SDK native-mod package (`horizon-mod.toml` with `[native]`,
+/// no legacy `horizon-native.json`) so the launcher explains why it cannot
+/// compile it yet instead of reporting a bare "missing horizon-native.json".
+fn v2_native_sdk_error(path: &Path) -> Option<String> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut zip = zip::ZipArchive::new(file).ok()?;
+    let mut text = String::new();
+    zip.by_name(crate::manifest::MANIFEST)
+        .ok()?
+        .take(1 << 20)
+        .read_to_string(&mut text)
+        .ok()?;
+    let doc: toml::Value = toml::from_str(&text).ok()?;
+    doc.get("native")?.as_table()?;
+    let name = doc
+        .get("name")
+        .or_else(|| doc.get("id"))
+        .and_then(toml::Value::as_str)
+        .unwrap_or("This mod");
+    let version = doc
+        .get("version")
+        .and_then(toml::Value::as_str)
+        .unwrap_or("");
+    let title = if version.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name} {version}")
+    };
+    Some(format!(
+        "{title} uses Horizon's v2 native-mod SDK format (horizon-mod.toml [native]), which this Morizen launcher cannot compile yet. WebAssembly/content .hmod mods (such as Zoom and FPS Counter) work here; v2 native mods require upstream horizon-launcher 0.2.70+ (Windows 10/11)."
+    ))
 }
 
 /// A resource pack: a zip with `pack.mcmeta` at its root holding a `pack`

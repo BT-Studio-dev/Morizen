@@ -162,6 +162,40 @@ fn refuses_broken_indexes() {
 }
 
 #[test]
+fn native_v2_sdk_package_explains_missing_builder() {
+    use std::io::Write;
+    let dir = std::env::temp_dir().join(format!("horizon-index-nv2-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let make = |name: &str, files: &[(&str, &str)]| {
+        let path = dir.join(name);
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let opts = zip::write::SimpleFileOptions::default();
+        for (entry, body) in files {
+            zip.start_file(*entry, opts).unwrap();
+            zip.write_all(body.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+        path
+    };
+    let v2 = make(
+        "bridgingmod.hmod",
+        &[(
+            "horizon-mod.toml",
+            "id = \"bridgingmod\"\nname = \"Bridging Mod\"\nversion = \"0.2.3\"\napi = \"0.2\"\nside = \"both\"\ncapabilities = [\"registries\"]\n[native]\ngame = \"26.3\"\n",
+        )],
+    );
+    let err = inspect(&Kind::NativeMod, &v2).unwrap_err();
+    assert!(err.contains("Bridging Mod 0.2.3"), "{err}");
+    assert!(err.contains("v2 native-mod SDK"), "{err}");
+    let empty = make("empty.hnmod", &[("README.md", "hi")]);
+    assert_eq!(
+        inspect(&Kind::NativeMod, &empty).unwrap_err(),
+        "missing horizon-native.json"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn resource_packs_need_a_pack_mcmeta() {
     use std::io::Write;
     let dir = std::env::temp_dir().join(format!("horizon-index-rp-{}", std::process::id()));
