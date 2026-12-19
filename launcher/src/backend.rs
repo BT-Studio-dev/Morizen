@@ -11,14 +11,12 @@ use std::sync::{Arc, Mutex};
 
 /// The upstream engine repository whose releases Morizen installs, and whose pre-signing release
 /// pins are in `crates/horizon-release-sign/legacy-releases.txt`.
-///
-/// `horizon-rust/horizon` was removed from GitHub in late 2026 (every API call answers 404), so the
-/// legacy pins are all that is kept of it: no build is fetched from there any more.
 pub const REPO: &str = "horizon-rust/horizon";
-/// The game builds players install: the live Horizon fork (`eltanschauung/horizon`), which publishes
-/// the same asset names and signs with its own key (listed in `release-keys.txt`). Its builds are
-/// `snapshot-<date>-<commit>` pre-releases, the successor of the old `nightly` channel.
-pub const GAME_REPO: &str = "eltanschauung/horizon";
+/// The game builds players install: upstream `horizon-rust/horizon`, which publishes signed
+/// `nightly` builds (without the `eltanschauung/horizon` fork's mandatory Character Select /
+/// Lunatic gate on Singleplayer and Multiplayer). The `eltanschauung/horizon` signing key stays
+/// in `release-keys.txt` for already-installed snapshots.
+pub const GAME_REPO: &str = "horizon-rust/horizon";
 /// This fork's repository: the launcher players download, and the only source of launcher
 /// self-updates. It never offers an upstream launcher instead.
 pub const LAUNCHER_REPO: &str = "its-Kobi/Morizen";
@@ -3520,13 +3518,11 @@ mod tests {
         assert_eq!(launcher, ["launcher-v9.0.0"]);
     }
 
-    /// Game builds come from the live Horizon fork; launcher updates stay in this fork. The old
-    /// upstream repository is gone from GitHub (404), kept only for the legacy release pins.
+    /// Game builds come from upstream `horizon-rust/horizon`; launcher updates stay in this fork.
     #[test]
-    fn the_live_fork_publishes_games_and_morizen_publishes_the_launcher() {
-        assert_eq!(GAME_REPO, "eltanschauung/horizon");
-        assert_ne!(GAME_REPO, REPO);
-        assert_eq!(REPO, "horizon-rust/horizon");
+    fn upstream_publishes_games_and_morizen_publishes_the_launcher() {
+        assert_eq!(GAME_REPO, "horizon-rust/horizon");
+        assert_eq!(GAME_REPO, REPO);
         assert_eq!(LAUNCHER_REPO, "its-Kobi/Morizen");
         assert_ne!(GAME_REPO, LAUNCHER_REPO);
         let list = serde_json::json!([

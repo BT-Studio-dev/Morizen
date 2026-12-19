@@ -183,8 +183,9 @@ jobs:
                - Set "Report a different version of Windows" to Windows 10.
             3. DirectComposition is disabled by default in this build (set
                GPUI_DISABLE_DIRECT_COMPOSITION=0 to opt back in).
-            4. Note that horizon-client.exe is downloaded from eltanschauung/horizon
-               and still targets Windows 10/11 (use VxKex / KB2670838 there as well).
+            4. Note that horizon-client.exe is downloaded from horizon-rust/horizon
+               and still targets Windows 10/11 (use VxKex / KB2670838 there as well,
+               or Mesa3D opengl32.dll + libgallium_wgl.dll with WGPU_BACKEND=gl).
           '@ | Set-Content "$app/README.txt" -Encoding utf8
           Compress-Archive -Path "$app/*" -DestinationPath "dist/morizen-launcher-windows7-vxkex-x64.zip" -CompressionLevel Optimal
       - name: Upload Windows 7 (VxKex) launcher artifact
