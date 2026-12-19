@@ -617,6 +617,213 @@ def patch_directx_renderer(src: str) -> str:
     return src
 
 
+DISPATCHER_RS = r"""use std::{
+    cmp::Reverse,
+    collections::{BinaryHeap, VecDeque},
+    sync::{Arc, Condvar, Mutex, OnceLock},
+    thread::{ThreadId, current},
+    time::{Duration, Instant},
+};
+
+use async_task::Runnable;
+use flume::Sender;
+use util::ResultExt;
+use windows::Win32::{
+    Foundation::{LPARAM, WPARAM},
+    UI::WindowsAndMessaging::PostMessageW,
+};
+
+use crate::{
+    HWND, PlatformDispatcher, SafeHwnd, TaskLabel, WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD,
+};
+
+struct TimerEntry(Instant, u64, Runnable);
+
+impl PartialEq for TimerEntry {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0 && self.1 == other.1
+    }
+}
+
+impl Eq for TimerEntry {}
+
+impl PartialOrd for TimerEntry {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for TimerEntry {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (self.0, self.1).cmp(&(other.0, other.1))
+    }
+}
+
+type PoolState = Arc<(Mutex<VecDeque<Runnable>>, Condvar)>;
+type TimerState = Arc<(Mutex<(BinaryHeap<Reverse<TimerEntry>>, u64)>, Condvar)>;
+
+fn worker_pool() -> &'static PoolState {
+    static POOL: OnceLock<PoolState> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let state = Arc::new((Mutex::new(VecDeque::new()), Condvar::new()));
+        let count = std::thread::available_parallelism()
+            .map(|n| n.get().clamp(2, 8))
+            .unwrap_or(4);
+        for i in 0..count {
+            let s = state.clone();
+            let _ = std::thread::Builder::new()
+                .name(format!("gpui-win7-worker-{i}"))
+                .spawn(move || loop {
+                    let task = {
+                        let (lock, cv) = &*s;
+                        let mut queue = lock.lock().unwrap_or_else(|e| e.into_inner());
+                        while queue.is_empty() {
+                            queue = cv.wait(queue).unwrap_or_else(|e| e.into_inner());
+                        }
+                        queue.pop_front()
+                    };
+                    if let Some(runnable) = task {
+                        runnable.run();
+                    }
+                });
+        }
+        state
+    })
+}
+
+fn push_worker(runnable: Runnable) {
+    let (lock, cv) = &**worker_pool();
+    let mut queue = lock.lock().unwrap_or_else(|e| e.into_inner());
+    queue.push_back(runnable);
+    cv.notify_one();
+}
+
+fn timer_queue() -> &'static TimerState {
+    static TIMERS: OnceLock<TimerState> = OnceLock::new();
+    TIMERS.get_or_init(|| {
+        let state = Arc::new((Mutex::new((BinaryHeap::new(), 0u64)), Condvar::new()));
+        let s = state.clone();
+        let _ = std::thread::Builder::new()
+            .name("gpui-win7-timer".to_string())
+            .spawn(move || loop {
+                let due = {
+                    let (lock, cv) = &*s;
+                    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    loop {
+                        let next_deadline = guard.0.peek().map(|entry| entry.0.0);
+                        match next_deadline {
+                            None => {
+                                guard = cv.wait(guard).unwrap_or_else(|e| e.into_inner());
+                            }
+                            Some(deadline) => {
+                                let now = Instant::now();
+                                if now >= deadline {
+                                    break guard.0.pop().map(|entry| entry.0.2);
+                                }
+                                guard = cv
+                                    .wait_timeout(guard, deadline - now)
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .0;
+                            }
+                        }
+                    }
+                };
+                if let Some(runnable) = due {
+                    push_worker(runnable);
+                }
+            });
+        state
+    })
+}
+
+pub(crate) struct WindowsDispatcher {
+    main_sender: Sender<Runnable>,
+    main_thread_id: ThreadId,
+    platform_window_handle: SafeHwnd,
+    validation_number: usize,
+}
+
+impl WindowsDispatcher {
+    pub(crate) fn new(
+        main_sender: Sender<Runnable>,
+        platform_window_handle: HWND,
+        validation_number: usize,
+    ) -> Self {
+        let main_thread_id = current().id();
+        let platform_window_handle = platform_window_handle.into();
+
+        WindowsDispatcher {
+            main_sender,
+            main_thread_id,
+            platform_window_handle,
+            validation_number,
+        }
+    }
+
+    fn dispatch_on_threadpool(&self, runnable: Runnable) {
+        push_worker(runnable);
+    }
+
+    fn dispatch_on_threadpool_after(&self, runnable: Runnable, duration: Duration) {
+        let (lock, cv) = &**timer_queue();
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let seq = guard.1;
+        guard.1 = seq.wrapping_add(1);
+        guard.0.push(Reverse(TimerEntry(Instant::now() + duration, seq, runnable)));
+        cv.notify_one();
+    }
+}
+
+impl PlatformDispatcher for WindowsDispatcher {
+    fn is_main_thread(&self) -> bool {
+        current().id() == self.main_thread_id
+    }
+
+    fn dispatch(&self, runnable: Runnable, label: Option<TaskLabel>) {
+        self.dispatch_on_threadpool(runnable);
+        if let Some(label) = label {
+            log::debug!("TaskLabel: {label:?}");
+        }
+    }
+
+    fn dispatch_on_main_thread(&self, runnable: Runnable) {
+        match self.main_sender.send(runnable) {
+            Ok(_) => unsafe {
+                PostMessageW(
+                    Some(self.platform_window_handle.as_raw()),
+                    WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD,
+                    WPARAM(self.validation_number),
+                    LPARAM(0),
+                )
+                .log_err();
+            },
+            Err(runnable) => {
+                // NOTE: Runnable may wrap a Future that is !Send.
+                //
+                // This is usually safe because we only poll it on the main thread.
+                // However if the send fails, we know that:
+                // 1. main_receiver has been dropped (which implies the app is shutting down)
+                // 2. we are on a background thread.
+                // It is not safe to drop something !Send on the wrong thread, and
+                // the app will exit soon anyway, so we must forget the runnable.
+                std::mem::forget(runnable);
+            }
+        }
+    }
+
+    fn dispatch_after(&self, duration: Duration, runnable: Runnable) {
+        self.dispatch_on_threadpool_after(runnable, duration);
+    }
+}
+"""
+
+
+def patch_dispatcher(src: str) -> str:
+    if "ThreadPoolTimer::CreateTimer" not in src:
+        raise ValueError("dispatcher.rs: unexpected contents (missing ThreadPoolTimer::CreateTimer)")
+    return DISPATCHER_RS
+
+
 def patch_trace(root: Path) -> None:
     """Instrument gpui's Windows startup path to append flushed breadcrumbs to win7-trace.log."""
     util = root / "util.rs"
@@ -654,7 +861,8 @@ pub(crate) fn win7_trace(msg: &str) {
             '        super::win7_trace("platform: start");\n'
             "        let _ = std::panic::take_hook();\n"
             "        std::panic::set_hook(Box::new(|info| {\n"
-            '            super::win7_trace(&format!("PANIC: {info}"));\n'
+            '            let bt = std::backtrace::Backtrace::force_capture();\n'
+            '            super::win7_trace(&format!("PANIC: {info}\\n{bt}"));\n'
             "        }));\n"
             '        super::win7_trace("platform: before OleInitialize");\n'
             "        unsafe {\n"
@@ -881,6 +1089,7 @@ def main() -> None:
     patch_file(root / "events.rs", "win7_system_metrics_for_dpi", patch_events)
     patch_file(root / "directx_devices.rs", "CreateDxgiFactory2Fn", patch_directx_devices)
     patch_file(root / "directx_renderer.rs", "DCompCreateFn", patch_directx_renderer)
+    patch_file(root / "dispatcher.rs", "gpui-win7-worker-", patch_dispatcher)
     if trace:
         patch_trace(root)
 
