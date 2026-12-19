@@ -50,7 +50,7 @@ jobs:
           gpui_dir=$(find "$cargo_home/registry/src" -type d -path "*/gpui-0.2.2/src/platform/windows" | head -n 1)
           echo "patching: $gpui_dir"
           test -n "$gpui_dir"
-          python ../tools/patch_gpui_win7.py "$gpui_dir"
+          python ../tools/patch_gpui_win7.py --trace "$gpui_dir"
       - name: Build launcher for x86_64-win7-windows-msvc (-Z build-std)
         id: win7_build
         shell: bash

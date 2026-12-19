@@ -339,11 +339,207 @@ def patch_directx_renderer(src: str) -> str:
     )
 
 
+def patch_trace(root: Path) -> None:
+    """Instrument gpui's Windows startup path to append flushed breadcrumbs to win7-trace.log."""
+    util = root / "util.rs"
+    util_src = util.read_text(encoding="utf-8")
+    if "fn win7_trace(" not in util_src:
+        util.write_text(
+            util_src
+            + """
+pub(crate) fn win7_trace(msg: &str) {
+    use std::io::Write;
+    let path = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("win7-trace.log")))
+        .unwrap_or_else(|| std::path::PathBuf::from("win7-trace.log"));
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{msg}");
+        let _ = f.flush();
+    }
+}
+""",
+            encoding="utf-8",
+        )
+        print("util.rs: trace helper added")
+
+    plat = root / "platform.rs"
+    p = plat.read_text(encoding="utf-8")
+    if 'win7_trace("platform: start")' not in p:
+        p = replace_exact(
+            p,
+            "    pub(crate) fn new() -> Result<Self> {\n"
+            "        unsafe {\n"
+            '            OleInitialize(None).context("unable to initialize Windows OLE")?;\n'
+            "        }\n",
+            "    pub(crate) fn new() -> Result<Self> {\n"
+            '        super::win7_trace("platform: start");\n'
+            "        let _ = std::panic::take_hook();\n"
+            "        std::panic::set_hook(Box::new(|info| {\n"
+            '            super::win7_trace(&format!("PANIC: {info}"));\n'
+            "        }));\n"
+            '        super::win7_trace("platform: before OleInitialize");\n'
+            "        unsafe {\n"
+            '            OleInitialize(None).context("unable to initialize Windows OLE")?;\n'
+            "        }\n"
+            '        super::win7_trace("platform: after OleInitialize / before DirectXDevices::new");\n',
+            "platform trace OleInitialize",
+        )
+        p = replace_exact(
+            p,
+            "        let text_system = Arc::new(\n"
+            "            DirectWriteTextSystem::new(&directx_devices)\n",
+            '        super::win7_trace("platform: after DirectXDevices::new / before DirectWriteTextSystem::new");\n'
+            "        let text_system = Arc::new(\n"
+            "            DirectWriteTextSystem::new(&directx_devices)\n",
+            "platform trace DirectWrite",
+        )
+        p = replace_exact(
+            p,
+            "        register_platform_window_class();\n",
+            '        super::win7_trace("platform: after DirectWriteTextSystem::new / before CreateWindowExW");\n'
+            "        register_platform_window_class();\n",
+            "platform trace CreateWindowExW",
+        )
+        p = replace_exact(
+            p,
+            "        let drop_target_helper: IDropTargetHelper = unsafe {\n",
+            '        super::win7_trace("platform: after CreateWindowExW / before CoCreateInstance(DragDropHelper)");\n'
+            "        let drop_target_helper: IDropTargetHelper = unsafe {\n",
+            "platform trace CoCreateInstance",
+        )
+        p = replace_exact(
+            p,
+            "        let windows_version = WindowsVersion::new().context(\"Error retrieve windows version\")?;\n",
+            '        super::win7_trace("platform: after CoCreateInstance / before WindowsVersion::new");\n'
+            "        let windows_version = WindowsVersion::new().context(\"Error retrieve windows version\")?;\n"
+            '        super::win7_trace("platform: ok");\n',
+            "platform trace WindowsVersion",
+        )
+        plat.write_text(p, encoding="utf-8")
+        print("platform.rs: traced")
+
+    dx = root / "directx_devices.rs"
+    d = dx.read_text(encoding="utf-8")
+    if 'win7_trace("dx: get_dxgi_factory start")' not in d:
+        d = replace_exact(
+            d,
+            "        let dxgi_factory =\n"
+            '            get_dxgi_factory(debug_layer_available).context("Creating DXGI factory")?;\n',
+            '        super::win7_trace("dx: get_dxgi_factory start");\n'
+            "        let dxgi_factory =\n"
+            '            get_dxgi_factory(debug_layer_available).context("Creating DXGI factory")?;\n'
+            '        super::win7_trace("dx: get_dxgi_factory ok / before get_adapter");\n',
+            "dx trace factory",
+        )
+        d = replace_exact(
+            d,
+            "        let adapter =\n"
+            '            get_adapter(&dxgi_factory, debug_layer_available).context("Getting DXGI adapter")?;\n',
+            "        let adapter =\n"
+            '            get_adapter(&dxgi_factory, debug_layer_available).context("Getting DXGI adapter")?;\n'
+            '        super::win7_trace("dx: get_adapter ok / before final get_device");\n',
+            "dx trace adapter",
+        )
+        d = replace_exact(
+            d,
+            "    if let Ok(dxgi) = unsafe { LoadLibraryA(s!(\"dxgi.dll\")) } {\n",
+            '    super::win7_trace("dx: loading dxgi.dll");\n'
+            "    if let Ok(dxgi) = unsafe { LoadLibraryA(s!(\"dxgi.dll\")) } {\n",
+            "dx trace load dxgi",
+        )
+        d = replace_exact(
+            d,
+            "    let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1()? };\n",
+            '    super::win7_trace("dx: fallback CreateDXGIFactory1");\n'
+            "    let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1()? };\n"
+            '    super::win7_trace("dx: CreateDXGIFactory1 ok / casting to IDXGIFactory6");\n',
+            "dx trace factory1",
+        )
+        d = replace_exact(
+            d,
+            "        let adapter: IDXGIAdapter1 = unsafe { dxgi_factory.EnumAdapters(adapter_index)?.cast()? };\n",
+            '        super::win7_trace(&format!("dx: EnumAdapters({adapter_index})"));\n'
+            "        let adapter: IDXGIAdapter1 = unsafe { dxgi_factory.EnumAdapters(adapter_index)?.cast()? };\n",
+            "dx trace enum adapters",
+        )
+        d = replace_exact(
+            d,
+            "        D3D11CreateDevice(\n",
+            '        super::win7_trace("dx: before D3D11CreateDevice");\n'
+            "        D3D11CreateDevice(\n",
+            "dx trace D3D11CreateDevice",
+        )
+        d = replace_exact(
+            d,
+            "    let device = device.unwrap();\n",
+            '    super::win7_trace("dx: after D3D11CreateDevice ok");\n'
+            "    let device = device.unwrap();\n",
+            "dx trace D3D11CreateDevice ok",
+        )
+        dx.write_text(d, encoding="utf-8")
+        print("directx_devices.rs: traced")
+
+    dw = root / "direct_write.rs"
+    w = dw.read_text(encoding="utf-8")
+    if 'win7_trace("dwrite: start' not in w:
+        w = replace_exact(
+            w,
+            "            let factory: IDWriteFactory5 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;\n",
+            '            super::win7_trace("dwrite: start / before DWriteCreateFactory(IDWriteFactory5)");\n'
+            "            let factory: IDWriteFactory5 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;\n"
+            '            super::win7_trace("dwrite: DWriteCreateFactory ok / before CreateInMemoryFontFileLoader");\n',
+            "dwrite trace factory",
+        )
+        w = replace_exact(
+            w,
+            "            let builder = factory.CreateFontSetBuilder()?;\n",
+            '            super::win7_trace("dwrite: in_memory_loader ok / before CreateFontSetBuilder");\n'
+            "            let builder = factory.CreateFontSetBuilder()?;\n"
+            '            super::win7_trace("dwrite: CreateFontSetBuilder ok / before GPUState::new");\n',
+            "dwrite trace builder",
+        )
+        w = replace_exact(
+            w,
+            "            let gpu_state = GPUState::new(directx_devices)?;\n",
+            "            let gpu_state = GPUState::new(directx_devices)?;\n"
+            '            super::win7_trace("dwrite: GPUState::new ok");\n',
+            "dwrite trace gpu_state",
+        )
+        dw.write_text(w, encoding="utf-8")
+        print("direct_write.rs: traced")
+
+    dr = root / "directx_renderer.rs"
+    r = dr.read_text(encoding="utf-8")
+    if 'win7_trace("dcomp: LoadLibraryA")' not in r:
+        r = replace_exact(
+            r,
+            '    let dcomp = unsafe { LoadLibraryA(s!("dcomp.dll")) }\n',
+            '    super::win7_trace("dcomp: LoadLibraryA");\n'
+            '    let dcomp = unsafe { LoadLibraryA(s!("dcomp.dll")) }\n',
+            "dr trace dcomp",
+        )
+        r = replace_exact(
+            r,
+            "    Ok(unsafe { IDCompositionDevice::from_raw(out) })\n",
+            '    super::win7_trace("dcomp: DCompositionCreateDevice ok");\n'
+            "    Ok(unsafe { IDCompositionDevice::from_raw(out) })\n",
+            "dr trace dcomp ok",
+        )
+        dr.write_text(r, encoding="utf-8")
+        print("directx_renderer.rs: traced")
+
+
 def main() -> None:
-    if len(sys.argv) != 2:
-        print(f"usage: {sys.argv[0]} path/to/gpui-0.2.2/src/platform/windows", file=sys.stderr)
+    args = sys.argv[1:]
+    trace = False
+    if "--trace" in args:
+        trace = True
+        args.remove("--trace")
+    if len(args) != 1:
+        print(f"usage: {sys.argv[0]} [--trace] path/to/gpui-0.2.2/src/platform/windows", file=sys.stderr)
         sys.exit(2)
-    root = Path(sys.argv[1])
+    root = Path(args[0])
     patch_file(root / "destination_list.rs", "position(|&unit| unit == 0)", patch_destination_list)
     patch_file(root / "util.rs", "fn win7_dpi_for_window(", patch_util)
     patch_file(root / "platform.rs", "Avoid WinRT UISettings for Windows 7", patch_platform)
@@ -352,6 +548,8 @@ def main() -> None:
     patch_file(root / "events.rs", "win7_system_metrics_for_dpi", patch_events)
     patch_file(root / "directx_devices.rs", "CreateDxgiFactory2Fn", patch_directx_devices)
     patch_file(root / "directx_renderer.rs", "DCompCreateFn", patch_directx_renderer)
+    if trace:
+        patch_trace(root)
 
 
 if __name__ == "__main__":
