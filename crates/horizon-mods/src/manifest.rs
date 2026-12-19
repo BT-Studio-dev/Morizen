@@ -58,6 +58,47 @@ pub struct Manifest {
     /// accepted here, so the manifest keeps loading once it is promoted.
     #[serde(default)]
     pub experimental: Vec<Capability>,
+    /// Metadata and packaging fields added in Horizon's v2 `horizon-mod.toml`
+    /// schema (`horizon-mod-package::manifest::Manifest`), accepted so modern
+    /// registry `.hmod` releases validate while truly unknown keys stay refused.
+    #[serde(default)]
+    pub license: String,
+    #[serde(default)]
+    pub license_url: Option<String>,
+    #[serde(default)]
+    pub credits: String,
+    #[serde(default)]
+    pub homepage: Option<String>,
+    #[serde(default)]
+    pub issues: Option<String>,
+    #[serde(default)]
+    pub dependencies: Option<toml::Value>,
+    #[serde(default)]
+    pub incompatible: Option<toml::Value>,
+    #[serde(default)]
+    pub discouraged: Option<toml::Value>,
+    #[serde(default)]
+    pub load_before: Option<toml::Value>,
+    #[serde(default)]
+    pub jar: Option<toml::Value>,
+    #[serde(default)]
+    pub native: Option<toml::Value>,
+    #[serde(default)]
+    pub wasm: Option<toml::Value>,
+    #[serde(default)]
+    pub wasm_memory_mib: Option<u32>,
+    #[serde(default)]
+    pub internals: Option<toml::Value>,
+    #[serde(default)]
+    pub properties: Option<toml::Value>,
+    #[serde(default)]
+    pub ported_from: Option<toml::Value>,
+    #[serde(default)]
+    pub builtin: bool,
+    #[serde(default)]
+    pub default_enabled: Option<bool>,
+    #[serde(default)]
+    pub legacy_enabled_from: Option<toml::Value>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -557,5 +598,33 @@ capabilities = ["game-read", "hud"]
             "{base}capabilities = [\"hud\"]\nexperimental = [\"hud\"]\n"
         ))
         .unwrap();
+    }
+
+    #[test]
+    fn accepts_v2_metadata_and_wasm_section() {
+        let v2 = r#"
+id = "fps_overlay"
+name = "FPS Counter"
+version = "3.0.2"
+description = "Frames per second in a corner of the screen."
+authors = ["Horizon"]
+license = "MIT"
+homepage = "https://github.com/horizon-rust/horizon-mods/tree/main/native/fps-overlay"
+api = "0.2"
+side = "client"
+capabilities = ["registries"]
+
+[wasm]
+sha512 = "e1014f875d0eada61d639a36dd3363d58e0e659b58ccadc615c46fbf2de8a7ca891fe47bf1b30e5bc12a3aba7df103cc23fd2be61c9f278b9438dfb9db6a66c8"
+toolchain = "1.99.1 58cf8f9c35b355199727627d07ae34a4e2846d67"
+"#;
+        let m = Manifest::parse(v2).unwrap();
+        assert_eq!(m.id, "fps_overlay");
+        assert_eq!(m.license, "MIT");
+        assert_eq!(
+            m.homepage.as_deref(),
+            Some("https://github.com/horizon-rust/horizon-mods/tree/main/native/fps-overlay")
+        );
+        assert!(m.wasm.is_some());
     }
 }

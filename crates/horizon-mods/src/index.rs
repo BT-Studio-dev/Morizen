@@ -567,12 +567,15 @@ pub fn inspect(kind: &Kind, path: &Path) -> Result<Facts, String> {
         Kind::Mod => {
             let Package { manifest: m, wasm } = Package::read(path)?;
             crate::Content::read(path, &m)?;
-            let api_level = match wasm {
-                Some(wasm) => {
+            let api_level = match (m.wasm.is_some(), wasm) {
+                // New-SDK `[wasm]` mods ship a core module linked by name rather
+                // than a legacy WIT component (`api_level::imports`).
+                (true, _) => None,
+                (false, Some(wasm)) => {
                     let functions = crate::api_level::imports(&wasm)?;
                     Some(crate::api_level::needed(functions.iter().map(String::as_str)).0)
                 }
-                None => None,
+                (false, None) => None,
             };
             Ok(Facts {
                 api_level,
