@@ -173,12 +173,16 @@ jobs:
             - gpui WinRT UISettings calls
             - VCRUNTIME140.dll / ucrtbase.dll
 
-          Requires VxKex on Windows 7 SP1 (see win7-import-report.txt for the remaining
-          gpui 0.2.2 Win8+/10+ APIs that stock Windows 7 does not ship).
-          In Properties -> VxKex:
-            1. Enable VxKex for this program.
-            2. Set "Report a different version of Windows" to Windows 10 (not Windows 7 SP1).
-            3. Also note that horizon-client.exe is downloaded from eltanschauung/horizon
+          Requires VxKex 1.2.3.2383+ on Windows 7 SP1 (see win7-import-report.txt).
+          Setup:
+            1. Copy "C:\Program Files\VxKex\Kex64\dwrw10.dll" (or your VxKex install
+               drive's Kex64\dwrw10.dll) into this folder as "dwrite.dll".
+            2. Right-click horizon-launcher.exe -> Properties -> VxKex:
+               - Check "Enable VxKex for this program".
+               - Set "Report a different version of Windows" to Windows 10.
+            3. DirectComposition is disabled by default in this build (set
+               GPUI_DISABLE_DIRECT_COMPOSITION=0 to opt back in).
+            4. Note that horizon-client.exe is downloaded from eltanschauung/horizon
                and still targets Windows 10/11 (use VxKex / KB2670838 there as well).
           '@ | Set-Content "$app/README.txt" -Encoding utf8
           Compress-Archive -Path "$app/*" -DestinationPath "dist/morizen-launcher-windows7-vxkex-x64.zip" -CompressionLevel Optimal

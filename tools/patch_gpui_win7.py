@@ -202,6 +202,14 @@ def patch_platform(src: str) -> str:
         "}",
         "platform should_auto_hide_scrollbars",
     )
+    src = replace_exact(
+        src,
+        "        let disable_direct_composition = std::env::var(DISABLE_DIRECT_COMPOSITION)\n"
+        '            .is_ok_and(|value| value == "true" || value == "1");\n',
+        "        let disable_direct_composition = !std::env::var(DISABLE_DIRECT_COMPOSITION)\n"
+        '            .is_ok_and(|value| value == "false" || value == "0");\n',
+        "platform default disable_direct_composition",
+    )
     return src
 
 
@@ -484,7 +492,7 @@ fn create_warp_device(
 
 
 def patch_directx_renderer(src: str) -> str:
-    return replace_exact(
+    src = replace_exact(
         src,
         "fn get_comp_device(dxgi_device: &IDXGIDevice) -> Result<IDCompositionDevice> {\n"
         "    Ok(unsafe { DCompositionCreateDevice(dxgi_device)? })\n"
@@ -514,6 +522,99 @@ def patch_directx_renderer(src: str) -> str:
         "}",
         "directx_renderer DCompositionCreateDevice",
     )
+    src = replace_exact(
+        src,
+        "    let desc = DXGI_SWAP_CHAIN_DESC1 {\n"
+        "        Width: width,\n"
+        "        Height: height,\n"
+        "        Format: RENDER_TARGET_FORMAT,\n"
+        "        Stereo: false.into(),\n"
+        "        SampleDesc: DXGI_SAMPLE_DESC {\n"
+        "            Count: 1,\n"
+        "            Quality: 0,\n"
+        "        },\n"
+        "        BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,\n"
+        "        BufferCount: BUFFER_COUNT as u32,\n"
+        "        Scaling: DXGI_SCALING_NONE,\n"
+        "        SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,\n"
+        "        AlphaMode: DXGI_ALPHA_MODE_IGNORE,\n"
+        "        Flags: 0,\n"
+        "    };\n"
+        "    let swap_chain =\n"
+        "        unsafe { dxgi_factory.CreateSwapChainForHwnd(device, hwnd, &desc, None, None) }?;\n"
+        "    unsafe { dxgi_factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER) }?;\n"
+        "    Ok(swap_chain)",
+        "    let candidates = [\n"
+        "        (\n"
+        "            \"flip_sequential\",\n"
+        "            DXGI_SCALING_NONE,\n"
+        "            DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,\n"
+        "            DXGI_ALPHA_MODE_IGNORE,\n"
+        "            BUFFER_COUNT as u32,\n"
+        "        ),\n"
+        "        (\n"
+        "            \"discard_stretch\",\n"
+        "            DXGI_SCALING_STRETCH,\n"
+        "            DXGI_SWAP_EFFECT_DISCARD,\n"
+        "            DXGI_ALPHA_MODE_UNSPECIFIED,\n"
+        "            2u32,\n"
+        "        ),\n"
+        "        (\n"
+        "            \"sequential_stretch\",\n"
+        "            DXGI_SCALING_STRETCH,\n"
+        "            DXGI_SWAP_EFFECT_SEQUENTIAL,\n"
+        "            DXGI_ALPHA_MODE_UNSPECIFIED,\n"
+        "            2u32,\n"
+        "        ),\n"
+        "    ];\n"
+        "    let mut last_err = None;\n"
+        "    let mut chosen = None;\n"
+        "    for (label, scaling, swap_effect, alpha_mode, buffer_count) in candidates {\n"
+        "        let desc = DXGI_SWAP_CHAIN_DESC1 {\n"
+        "            Width: width,\n"
+        "            Height: height,\n"
+        "            Format: RENDER_TARGET_FORMAT,\n"
+        "            Stereo: false.into(),\n"
+        "            SampleDesc: DXGI_SAMPLE_DESC {\n"
+        "                Count: 1,\n"
+        "                Quality: 0,\n"
+        "            },\n"
+        "            BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,\n"
+        "            BufferCount: buffer_count,\n"
+        "            Scaling: scaling,\n"
+        "            SwapEffect: swap_effect,\n"
+        "            AlphaMode: alpha_mode,\n"
+        "            Flags: 0,\n"
+        "        };\n"
+        "        match unsafe { dxgi_factory.CreateSwapChainForHwnd(device, hwnd, &desc, None, None) } {\n"
+        "            Ok(sc) => {\n"
+        "                log::info!(\"Created swap chain using {label}\");\n"
+        "                chosen = Some(sc);\n"
+        "                break;\n"
+        "            }\n"
+        "            Err(err) => {\n"
+        "                log::warn!(\"CreateSwapChainForHwnd({label}) failed: {err:?}\");\n"
+        "                last_err = Some(err);\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "    let swap_chain = match chosen {\n"
+        "        Some(sc) => sc,\n"
+        "        None => return Err(last_err.unwrap().into()),\n"
+        "    };\n"
+        "    let _ = unsafe { dxgi_factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER) };\n"
+        "    Ok(swap_chain)",
+        "directx_renderer swapchain fallback",
+    )
+    src = replace_exact(
+        src,
+        "                .ResizeBuffers(\n"
+        "                    BUFFER_COUNT as u32,\n",
+        "                .ResizeBuffers(\n"
+        "                    0,\n",
+        "directx_renderer ResizeBuffers preserve count",
+    )
+    return src
 
 
 def patch_trace(root: Path) -> None:
@@ -722,6 +823,41 @@ pub(crate) fn win7_trace(msg: &str) {
             '    super::win7_trace("dcomp: DCompositionCreateDevice ok");\n'
             "    Ok(unsafe { IDCompositionDevice::from_raw(out) })\n",
             "dr trace dcomp ok",
+        )
+        r = replace_exact(
+            r,
+            "                log::info!(\"Created swap chain using {label}\");\n",
+            '                super::win7_trace(&format!("swapchain: ok using {label}"));\n'
+            "                log::info!(\"Created swap chain using {label}\");\n",
+            "dr trace swapchain ok",
+        )
+        r = replace_exact(
+            r,
+            "                log::warn!(\"CreateSwapChainForHwnd({label}) failed: {err:?}\");\n",
+            '                super::win7_trace(&format!("swapchain: {label} failed: {err:?}"));\n'
+            "                log::warn!(\"CreateSwapChainForHwnd({label}) failed: {err:?}\");\n",
+            "dr trace swapchain fail",
+        )
+        r = replace_exact(
+            r,
+            "        let globals = DirectXGlobalElements::new(&devices.device)\n",
+            '        super::win7_trace("renderer: resources ok / creating globals");\n'
+            "        let globals = DirectXGlobalElements::new(&devices.device)\n",
+            "dr trace globals",
+        )
+        r = replace_exact(
+            r,
+            "        let pipelines = DirectXRenderPipelines::new(&devices.device)\n",
+            '        super::win7_trace("renderer: globals ok / creating pipelines");\n'
+            "        let pipelines = DirectXRenderPipelines::new(&devices.device)\n",
+            "dr trace pipelines",
+        )
+        r = replace_exact(
+            r,
+            "        Ok(DirectXRenderer {\n",
+            '        super::win7_trace("renderer: pipelines ok / returning DirectXRenderer");\n'
+            "        Ok(DirectXRenderer {\n",
+            "dr trace renderer ok",
         )
         dr.write_text(r, encoding="utf-8")
         print("directx_renderer.rs: traced")
