@@ -14,6 +14,7 @@ on:
     paths:
       - '.github/workflows/windows7-audit.yml'
       - 'tools/check_win7_imports.py'
+      - 'tools/patch_gpui_win7.py'
       - 'tools/patch_gpui_win7_icu.py'
   workflow_dispatch:
 
@@ -38,7 +39,7 @@ jobs:
           workspaces: launcher
           shared-key: morizen-launcher-win7-audit
           cache-on-failure: true
-      - name: Fetch launcher dependencies and patch gpui 0.2.2 u_strlen (icuuc.dll)
+      - name: Fetch launcher dependencies and patch gpui 0.2.2 for Windows 7 imports
         shell: bash
         working-directory: launcher
         run: |
@@ -46,10 +47,10 @@ jobs:
           cargo fetch --locked
           cargo_home="${CARGO_HOME:-$HOME/.cargo}"
           cargo_home="${cargo_home//\\//}"
-          gpui_file=$(find "$cargo_home/registry/src" -path "*/gpui-0.2.2/src/platform/windows/destination_list.rs" | head -n 1)
-          echo "patching: $gpui_file"
-          test -n "$gpui_file"
-          python ../tools/patch_gpui_win7_icu.py "$gpui_file"
+          gpui_dir=$(find "$cargo_home/registry/src" -type d -path "*/gpui-0.2.2/src/platform/windows" | head -n 1)
+          echo "patching: $gpui_dir"
+          test -n "$gpui_dir"
+          python ../tools/patch_gpui_win7.py "$gpui_dir"
       - name: Build launcher for x86_64-win7-windows-msvc (-Z build-std)
         id: win7_build
         shell: bash
@@ -132,6 +133,11 @@ jobs:
           assert "icuuc.dll" not in dlls, "icuuc.dll must not be imported"
           k32 = {s for d, syms in data["dlls"].items() if d.lower() == "kernel32.dll" for s in syms}
           assert "GetSystemTimePreciseAsFileTime" not in k32, "GetSystemTimePreciseAsFileTime must not be imported"
+          u32 = {s for d, syms in data["dlls"].items() if d.lower() == "user32.dll" for s in syms}
+          assert "GetDpiForWindow" not in u32, "GetDpiForWindow must not be statically imported"
+          assert "GetSystemMetricsForDpi" not in u32, "GetSystemMetricsForDpi must not be statically imported"
+          assert "dcomp.dll" not in dlls, "dcomp.dll must not be statically imported"
+          assert not any(d.startswith("api-ms-win-shcore-") for d in dlls), "shcore api-set must not be statically imported"
           lines = pathlib.Path("win7-import-report.txt").read_text(encoding="utf-8").splitlines()
           # Group into at most 8 notice annotations so the full report is readable via check-run API.
           chunk_size = max(1, (len(lines) + 7) // 8)
@@ -152,14 +158,19 @@ jobs:
           ====================================================
 
           Built with nightly Rust x86_64-win7-windows-msvc + -Z build-std, static CRT,
-          --cfg windows_slim_errors, and gpui 0.2.2's icuuc.dll (u_strlen) import removed.
+          --cfg windows_slim_errors, and tools/patch_gpui_win7.py.
 
-          Already removed (not imported):
+          Already removed from static imports:
             - icuuc.dll / u_strlen
             - kernel32.dll!GetSystemTimePreciseAsFileTime
             - bcryptprimitives.dll!ProcessPrng
             - api-ms-win-core-synch-l1-2-0.dll (WaitOnAddress)
             - combase.dll / RoOriginateErrorW
+            - user32.dll!GetDpiForWindow & GetSystemMetricsForDpi
+            - api-ms-win-shcore-scaling-l1-1-1.dll (GetDpiForMonitor)
+            - dcomp.dll / DCompositionCreateDevice (loaded dynamically at runtime)
+            - dxgi.dll!CreateDXGIFactory2 (loaded dynamically, falls back to CreateDXGIFactory1)
+            - gpui WinRT UISettings calls
             - VCRUNTIME140.dll / ucrtbase.dll
 
           Requires VxKex on Windows 7 SP1 (see win7-import-report.txt for the remaining
