@@ -56,6 +56,18 @@ jobs:
         working-directory: launcher
         run: |
           set -o pipefail
+          cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+          cargo_home="${cargo_home//\\//}"
+          # windows_x86_64_msvc 0.48.5 (and older target crates) only emit rustc-link-search
+          # for pc/uwp targets, not x86_64-win7-windows-msvc. Pass their lib/ dirs directly.
+          extra_links=""
+          for libdir in "$cargo_home"/registry/src/*/windows_x86_64_msvc-*/lib; do
+            if [ -d "$libdir" ]; then
+              echo "adding link search: $libdir"
+              extra_links+=" -L native=$libdir"
+            fi
+          done
+          export RUSTFLAGS="$RUSTFLAGS$extra_links"
           cargo +nightly build --release --locked \
             --target x86_64-win7-windows-msvc \
             -Z build-std=std,panic_unwind 2>&1 | tee ../win7-build.log
@@ -113,6 +125,15 @@ jobs:
             cat win7-import-report.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          python - <<'PY'
+          import pathlib
+          lines = pathlib.Path("win7-import-report.txt").read_text(encoding="utf-8").splitlines()
+          # Group into at most 8 notice annotations so the full report is readable via check-run API.
+          chunk_size = max(1, (len(lines) + 7) // 8)
+          for i in range(0, len(lines), chunk_size):
+              msg = " | ".join(lines[i:i + chunk_size]).replace("%", "%25")[:900]
+              print(f"::notice::{msg}")
+          PY
       - name: Upload Windows 7 import audit report
         if: steps.win7_build.outcome == 'success'
         uses: actions/upload-artifact@v4
