@@ -139,9 +139,9 @@ jobs:
           Morizen launcher for Windows
           ============================
 
-          Requires Windows 10 or Windows 11 (64-bit to play the game). Windows 7, 8, and 8.1
-          are not supported because the launcher and game depend on Windows 10+ system libraries
-          (including icuuc.dll) and Rust's Windows 10+ MSVC baseline.
+          Requires Windows 10 or Windows 11 (64-bit to play the game). Stock Windows 7, 8, and 8.1
+          are not officially supported (though gpui's icuuc.dll import is patched out). Windows 7
+          SP1 requires an API extension layer such as VxKex (with Windows 10 version reporting).
 
           Start horizon-launcher.exe. Game versions are the official signed Horizon Rust builds
           from https://github.com/eltanschauung/horizon/releases. Open Mods in the launcher to add

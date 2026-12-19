@@ -126,7 +126,12 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           python - <<'PY'
-          import pathlib
+          import json, pathlib
+          data = json.loads(pathlib.Path("win7-import-report.json").read_text(encoding="utf-8"))
+          dlls = {d.lower() for d in data["dlls"]}
+          assert "icuuc.dll" not in dlls, "icuuc.dll must not be imported"
+          k32 = {s for d, syms in data["dlls"].items() if d.lower() == "kernel32.dll" for s in syms}
+          assert "GetSystemTimePreciseAsFileTime" not in k32, "GetSystemTimePreciseAsFileTime must not be imported"
           lines = pathlib.Path("win7-import-report.txt").read_text(encoding="utf-8").splitlines()
           # Group into at most 8 notice annotations so the full report is readable via check-run API.
           chunk_size = max(1, (len(lines) + 7) // 8)
@@ -134,6 +139,45 @@ jobs:
               msg = " | ".join(lines[i:i + chunk_size]).replace("%", "%25")[:900]
               print(f"::notice::{msg}")
           PY
+      - name: Package Windows 7 (VxKex) launcher
+        if: steps.win7_build.outcome == 'success'
+        shell: pwsh
+        run: |
+          $app = "dist/morizen-launcher-windows7-vxkex-x64"
+          New-Item -ItemType Directory -Force -Path $app | Out-Null
+          Copy-Item "launcher/target/x86_64-win7-windows-msvc/release/horizon-launcher.exe" $app
+          Copy-Item "win7-import-report.txt" $app
+          @'
+          Morizen launcher for Windows 7 SP1 x64 (VxKex build)
+          ====================================================
+
+          Built with nightly Rust x86_64-win7-windows-msvc + -Z build-std, static CRT,
+          --cfg windows_slim_errors, and gpui 0.2.2's icuuc.dll (u_strlen) import removed.
+
+          Already removed (not imported):
+            - icuuc.dll / u_strlen
+            - kernel32.dll!GetSystemTimePreciseAsFileTime
+            - bcryptprimitives.dll!ProcessPrng
+            - api-ms-win-core-synch-l1-2-0.dll (WaitOnAddress)
+            - combase.dll / RoOriginateErrorW
+            - VCRUNTIME140.dll / ucrtbase.dll
+
+          Requires VxKex on Windows 7 SP1 (see win7-import-report.txt for the remaining
+          gpui 0.2.2 Win8+/10+ APIs that stock Windows 7 does not ship).
+          In Properties -> VxKex:
+            1. Enable VxKex for this program.
+            2. Set "Report a different version of Windows" to Windows 10 (not Windows 7 SP1).
+            3. Also note that horizon-client.exe is downloaded from eltanschauung/horizon
+               and still targets Windows 10/11 (use VxKex / KB2670838 there as well).
+          '@ | Set-Content "$app/README.txt" -Encoding utf8
+          Compress-Archive -Path "$app/*" -DestinationPath "dist/morizen-launcher-windows7-vxkex-x64.zip" -CompressionLevel Optimal
+      - name: Upload Windows 7 (VxKex) launcher artifact
+        if: steps.win7_build.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: morizen-launcher-windows7-vxkex-x64
+          path: dist/morizen-launcher-windows7-vxkex-x64.zip
+          retention-days: 14
       - name: Upload Windows 7 import audit report
         if: steps.win7_build.outcome == 'success'
         uses: actions/upload-artifact@v4
