@@ -26,13 +26,17 @@ jobs:
     timeout-minutes: 60
     env:
       RUSTFLAGS: -C target-feature=+crt-static --cfg windows_slim_errors
-      CARGO_TERM_COLOR: always
+      CARGO_TERM_COLOR: never
     steps:
       - uses: actions/checkout@v4
       - name: Install nightly Rust with rust-src
         uses: dtolnay/rust-toolchain@nightly
         with:
           components: rust-src
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: launcher
+          shared-key: morizen-launcher-win7-audit
       - name: Fetch launcher dependencies and patch gpui 0.2.2 u_strlen (icuuc.dll)
         shell: bash
         working-directory: launcher
@@ -50,9 +54,50 @@ jobs:
         shell: bash
         working-directory: launcher
         run: |
+          set -o pipefail
           cargo +nightly build --release --locked \
             --target x86_64-win7-windows-msvc \
-            -Z build-std=std,panic_unwind
+            -Z build-std=std,panic_unwind 2>&1 | tee ../win7-build.log
+      - name: Summarize Windows 7 build failure
+        if: failure() && steps.win7_build.outcome == 'failure'
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os, pathlib, re
+
+          log = pathlib.Path("win7-build.log")
+          if not log.exists():
+              print("::error::win7-build.log was not created")
+              raise SystemExit(0)
+          lines = [ln.rstrip("\r") for ln in log.read_text(encoding="utf-8", errors="replace").splitlines()]
+          summary = pathlib.Path(os.environ["GITHUB_STEP_SUMMARY"])
+          with summary.open("a", encoding="utf-8") as fh:
+              fh.write("## Windows 7 build failure (tail)\n\n```text\n")
+              fh.write("\n".join(lines[-120:]) + "\n```\n")
+
+          def esc(s: str) -> str:
+              return s.replace("%", "%25").replace("\r", "").replace("\n", "%0A")[:500]
+
+          # Emit error lines as annotations (capped under GitHub's 10-per-step limit).
+          matches = []
+          for i, ln in enumerate(lines):
+              if re.match(r"^\s*(error(\[E\d+\])?:|note:.*undefined symbol|LINK : fatal error)", ln):
+                  chunk = ln
+                  if i + 1 < len(lines) and lines[i + 1].strip():
+                      chunk += " | " + lines[i + 1].strip()
+                  matches.append(chunk)
+          emitted = matches[:8] if matches else lines[-8:]
+          for msg in emitted:
+              print(f"::error::{esc(msg)}")
+          PY
+      - name: Upload Windows 7 build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: win7-build-log
+          path: win7-build.log
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Audit Windows 7 SP1 PE imports
         if: steps.win7_build.outcome == 'success'
         shell: bash
