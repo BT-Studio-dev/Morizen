@@ -604,7 +604,7 @@ fn install_version(
     if let Some(r) = index.revoked(&p.id, &v.file.sha256) {
         return Err(format!("{} was taken down: {}", p.name, r.reason));
     }
-    let native = p.kind == index::Kind::NativeMod;
+    let native = p.kind == index::Kind::NativeMod && v.file.name.ends_with(".hnmod");
     let relative = match native {
         true => format!("{}/{}.hnmod", crate::native_mods::INSTALLED, p.id),
         false => relative(project.kind, &p.id, &v.file.name)?,

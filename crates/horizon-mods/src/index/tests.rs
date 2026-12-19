@@ -140,6 +140,15 @@ fn refuses_broken_indexes() {
     assert!(e.contains("plain file name"), "{e}");
     let e = broken(&|i| i.projects[0].versions[0].file.name = "coords_hud.zip".into());
     assert!(e.contains("plain file name"), "{e}");
+    let mut native_hmod = sample();
+    native_hmod.projects[0].kind = Kind::NativeMod;
+    let ok_hmod = serde_json::to_string(&native_hmod).unwrap();
+    assert!(Index::parse(&ok_hmod).is_ok());
+    let mut native_bad = sample();
+    native_bad.projects[0].kind = Kind::NativeMod;
+    native_bad.projects[0].versions[0].file.name = "coords_hud.zip".into();
+    let e = Index::parse(&serde_json::to_string(&native_bad).unwrap()).unwrap_err();
+    assert!(e.contains("plain file name"), "{e}");
     let e = broken(&|i| i.projects[0].versions[0].file.signature = None);
     assert!(e.contains("unsigned"), "{e}");
     let e = broken(&|i| i.projects[0].key = Some("not a key".into()));
