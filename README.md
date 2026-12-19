@@ -61,6 +61,12 @@ Morizen itself is a **development build**, not a distribution:
 - Some internal package names and file paths still use `horizon` for compatibility.
 - Some docs still describe Horizon, and the game's own screens still say "Horizon Settings".
 
+## Supported platforms
+
+- **Windows:** **Windows 10 or Windows 11** (64-bit to play the game; the 32-bit launcher archive also requires Windows 10/11). **Windows 7, 8, and 8.1 are not supported** — `gpui 0.2.2` imports Windows 10+ system libraries (including `icuuc.dll`) and uses Windows 8+/10+ APIs, Rust's `*-pc-windows-msvc` targets require Windows 10+, and `horizon-client.exe` targets Windows 10/11.
+- **Linux:** x86_64 (`morizen-launcher-linux-x86_64.tar.gz`).
+- **Android:** ARM64 and ARMv7 APKs.
+
 ## Build from source
 
 Requirements: Rust 1.90 or newer, Python 3.10 or newer, JDK 25, and on Linux the ALSA and udev

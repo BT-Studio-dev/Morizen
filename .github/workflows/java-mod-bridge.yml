@@ -5,7 +5,7 @@ name: Morizen launcher
 # release.
 on:
   push:
-    branches: [main]
+    branches: [main, 'arena/*']
   workflow_dispatch:
 
 permissions:
@@ -70,7 +70,7 @@ jobs:
             archive: morizen-launcher-windows-x64.zip
             binary: horizon-launcher.exe
             rustflags: -C target-feature=+crt-static
-          # 32-bit Windows (older PCs and tablets): the same launcher, built for i686.
+          # 32-bit Windows 10/11: the same launcher, built for i686.
           - name: windows-x86
             os: windows-latest
             target: i686-pc-windows-msvc
@@ -122,6 +122,11 @@ jobs:
         run: cargo test --locked --lib --target ${{ matrix.target }}
       - name: Build the launcher
         run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Check Windows PE imports
+        if: runner.os == 'Windows'
+        shell: bash
+        working-directory: .
+        run: python tools/check_imports.py "launcher/target/${{ matrix.target }}/release/${{ matrix.binary }}"
       - name: Package Windows launcher only
         if: runner.os == 'Windows'
         shell: pwsh
@@ -133,6 +138,10 @@ jobs:
           @'
           Morizen launcher for Windows
           ============================
+
+          Requires Windows 10 or Windows 11 (64-bit to play the game). Windows 7, 8, and 8.1
+          are not supported because the launcher and game depend on Windows 10+ system libraries
+          (including icuuc.dll) and Rust's Windows 10+ MSVC baseline.
 
           Start horizon-launcher.exe. Game versions are the official signed Horizon Rust builds
           from https://github.com/eltanschauung/horizon/releases. Open Mods in the launcher to add
@@ -178,8 +187,21 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Check signing key
+        id: signing
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          if [ -n "$RELEASE_SIGNING_KEY" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::RELEASE_SIGNING_KEY is not configured; skipping release publish (unsigned fork releases are rejected by launcher updates). Download the build artifacts from this workflow run instead."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
+        if: steps.signing.outputs.configured == 'true'
       - uses: actions/download-artifact@v4
+        if: steps.signing.outputs.configured == 'true'
         with:
           pattern: morizen-launcher-*
           path: dist
@@ -188,10 +210,14 @@ jobs:
       # tags, so publishing here (and never rewriting an old one) is what makes their update
       # button work. The signature covers the tag, so it is made once per release.
       - name: Sign the ${{ needs.version.outputs.tag }} launchers
+        if: steps.signing.outputs.configured == 'true'
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
-        run: bash tools/ci/sign_release.sh "${{ needs.version.outputs.tag }}" dist/morizen-launcher-*
+        run: |
+          bash tools/ci/sign_release.sh "${{ needs.version.outputs.tag }}" dist/morizen-launcher-*
+          test -f dist/SHA256SUMS.sig
       - name: Publish the numbered release
+        if: steps.signing.outputs.configured == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
@@ -203,9 +229,12 @@ jobs:
 
           The stable Morizen release.
 
-          - **Windows x64:** \`morizen-launcher-windows-x64.zip\`
-          - **Windows 32-bit:** \`morizen-launcher-windows-x86.zip\`
+          - **Windows x64:** \`morizen-launcher-windows-x64.zip\` (Windows 10 or 11)
+          - **Windows 32-bit:** \`morizen-launcher-windows-x86.zip\` (Windows 10 or 11)
           - **Linux x64:** \`morizen-launcher-linux-x86_64.tar.gz\`
+
+          Windows 7, 8, and 8.1 are **not** supported (the launcher and game require Windows 10+
+          system libraries including \`icuuc.dll\` and Rust's Windows 10+ MSVC target baseline).
 
           The Android app (\`morizen-android-arm64.apk\`, and \`morizen-android-armv7.apk\` for
           32-bit phones) is attached to this release when the Android workflow builds it for the
@@ -227,10 +256,14 @@ jobs:
       # The fixed "install this one" release keeps the newest launcher for people who land on the
       # repo page. Its tag cannot carry the version, so the notes' build marker identifies it.
       - name: Sign the release-launcher archives
+        if: steps.signing.outputs.configured == 'true'
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
-        run: bash tools/ci/sign_release.sh release-launcher dist/morizen-launcher-*
+        run: |
+          bash tools/ci/sign_release.sh release-launcher dist/morizen-launcher-*
+          test -f dist/SHA256SUMS.sig
       - name: Publish release-launcher
+        if: steps.signing.outputs.configured == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
@@ -241,13 +274,15 @@ jobs:
 
           Choose your system:
 
-          - **Windows x64:** `morizen-launcher-windows-x64.zip`
-          - **Windows 32-bit:** `morizen-launcher-windows-x86.zip`
+          - **Windows x64:** `morizen-launcher-windows-x64.zip` (Windows 10 or 11)
+          - **Windows 32-bit:** `morizen-launcher-windows-x86.zip` (Windows 10 or 11)
           - **Linux x64:** `morizen-launcher-linux-x86_64.tar.gz`
 
           Unpack the archive and start `horizon-launcher.exe` on Windows or
-          `./horizon-launcher` on Linux. The 32-bit Windows archive is the same launcher built
-          for older PCs and tablets (i686).
+          `./horizon-launcher` on Linux. Requires Windows 10 or Windows 11 on desktop Windows
+          (Windows 7, 8, and 8.1 are not supported because of missing Windows 10+ libraries such as
+          `icuuc.dll`). The 32-bit Windows archive is the same launcher built for 32-bit Windows
+          10/11 PCs and tablets (i686); the game itself requires 64-bit Windows.
 
           - Minecraft Rust game versions come from the original, signed
             [`eltanschauung/horizon`](https://github.com/eltanschauung/horizon/releases) releases.
